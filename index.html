@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Les communes du Parc national des Pyrénées</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.16.0/dist/maplibre-gl.css">
+  <!-- la bibliothèque PMTiles, version épinglée ; un script classique, qui crée la variable pmtiles -->
+  <script src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; }
+    #map { position: absolute; top: 0; bottom: 0; left: 0; right: 0; } /* la carte occupe toute la fenêtre */
+    /* le panneau de la légende, en haut à droite */
+    #panneau {
+      position: absolute; top: 10px; right: 10px; max-width: 260px; max-height: calc(100% - 60px); overflow: auto;
+      background: white; padding: 6px 10px; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+      font-size: 13px; line-height: 1.7;
+    }
+    #panneau summary { cursor: pointer; font-weight: bold; }
+    #panneau .titre { margin: 6px 0 0; font-weight: bold; }
+    .trait { display: inline-block; width: 18px; vertical-align: middle; } /* symbole d'une surface ou d'une ligne */
+    .carre { /* symbole d'une classe */
+      display: inline-block; width: 10px; height: 10px; border: 1px solid #555; vertical-align: middle;
+    }
+    .rond { /* symbole d'un cercle */
+      display: inline-block; border-radius: 50%; background: rgba(217, 95, 14, 0.6);
+      border: 1px solid white; vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <!-- Ouvrir par le serveur (python3 serveur.py 5000), jamais d'un double clic : en file://, -->
+  <!-- Chromium refuse de démarrer le worker, et tout navigateur de lire les données -->
+  <div id="map"></div>
+
+  <!-- le panneau de la légende -->
+  <details id="panneau" open>
+    <summary>Les communes du Parc national des Pyrénées</summary>
+    Touchez une commune pour sa fiche.
+    <p class="titre">Part du territoire en cœur de parc</p>
+    <span class="carre" style="background: #edf8e9;"></span> aucune (aire d'adhésion seulement)<br>
+    <span class="carre" style="background: #bae4b3;"></span> moins de 15 %<br>
+    <span class="carre" style="background: #74c476;"></span> de 15 à 30 %<br>
+    <span class="carre" style="background: #31a354;"></span> de 30 à 45 %<br>
+    <span class="carre" style="background: #006d2c;"></span> 45 % et plus<br>
+    <span class="trait" style="border-top: 2px dashed #222;"></span> commune en cœur, hors aire d'adhésion<br>
+    <span class="trait" style="border-top: 2px solid #00441b;"></span> limite du cœur de parc
+    <p class="titre">Nombre d'habitants (2022)</p>
+    la surface du cercle est proportionnelle au nombre d'habitants<br>
+    <span class="rond" style="width: 5px; height: 5px;"></span> 100
+    <span class="rond" style="width: 16px; height: 16px;"></span> 1 000
+    <span class="rond" style="width: 35px; height: 35px;"></span> 5 000
+    <p class="titre">Ce que la carte ne dit pas</p>
+    Combien d'habitants vivent dans le Parc : le cercle compte toute la commune, souvent habitée hors du Parc.
+    Les communes qui touchent le Parc sur moins de 1 % de leur surface ne sont pas montrées.
+    <p class="titre">Sources</p>
+    Communes : IGN, ADMIN EXPRESS ; population : INSEE, population municipale 2022 ;
+    cœur et aire d'adhésion : DREAL Nouvelle-Aquitaine ; fond : Plan IGN. Licence Ouverte 2.0.
+  </details>
+
+  <script type="module">
+    // MapLibre en module, version épinglée : une nouvelle version ne change pas la page
+    import * as maplibregl from "https://unpkg.com/maplibre-gl@6.16.0/dist/maplibre-gl.mjs";
+
+    // la carte, sur le fond Plan IGN, cadrée sur le parc
+    const map = new maplibregl.Map({
+      container: "map", // l'identifiant du <div> qui reçoit la carte
+      style: "https://data.geopf.fr/annexes/ressources/vectorTiles/styles/PLAN.IGN/standard.json", // le style
+      attributionControl: { customAttribution: "Plan IGN © IGN" }, // le style n'en déclare aucune
+    });
+    map.fitBounds([[-0.85, 42.67], [0.45, 43.25]], { animate: false }); // ouest, sud, est, nord
+    map.addControl(new maplibregl.NavigationControl(), "top-left"); // zoom et boussole
+    map.addControl(new maplibregl.ScaleControl(), "bottom-left"); // échelle, en bas à gauche
+    window.map = map; // la carte, accessible depuis la console
+
+    // le protocole pmtiles://, qui lit un fichier PMTiles par plages
+    const protocole = new pmtiles.Protocol(); // pmtiles : la variable créée par le script de <head>
+    maplibregl.addProtocol("pmtiles", protocole.tile); // une adresse pmtiles://... passe par lui
+
+    map.on("load", () => { // quand le style et ses ressources sont chargés
+      // Les couches se glissent sous les écritures du Plan IGN, en haut de la pile
+      const couchesDuStyle = map.getStyle().layers; // de la plus basse à la plus haute
+      let ecritures; // la plus basse de ces écritures
+      for (let i = couchesDuStyle.length - 1; i >= 0; i--) { // du haut de la pile vers le bas
+        if (couchesDuStyle[i].type !== "symbol") break; // pas une écriture : on s'arrête
+        ecritures = couchesDuStyle[i].id;
+      }
+
+      map.addSource("portrait", {
+        type: "vector", // des tuiles vectorielles
+        url: "pmtiles://donnees/portrait.pmtiles", // le fichier de portrait.py, lu par le protocole
+        attribution: "Communes : IGN, ADMIN EXPRESS ; population : INSEE, population municipale 2022 ; "
+          + "cœur et aire d'adhésion : DREAL Nouvelle-Aquitaine", // mention de crédit de la source
+      });
+
+      map.addLayer({
+        id: "communes",
+        type: "fill", // une surface
+        source: "portrait", "source-layer": "communes", // la couche « communes » du fichier
+        paint: {
+          "fill-color": [ // une couleur par classe de part en cœur de parc
+            "step", ["get", "part_coeur"], // selon le champ part_coeur, en % :
+            "#edf8e9", // 0
+            0.1, "#bae4b3", // moins de 15
+            15, "#74c476", // de 15 à 30
+            30, "#31a354", // de 30 à 45
+            45, "#006d2c" // 45 et plus
+          ],
+          "fill-opacity": 0.8,
+          "fill-outline-color": "#666",
+        },
+      }, ecritures); // second argument : la couche est insérée sous celle-ci
+
+      map.addLayer({
+        id: "hors-aire",
+        type: "line", // le contour seul
+        source: "portrait", "source-layer": "communes",
+        paint: {
+          "line-color": "#222",
+          "line-width": 2,
+          "line-dasharray": [2, 1.5], // tiret puis blanc, en largeurs de trait
+        },
+      }, ecritures);
+      map.setFilter("hors-aire", ["==", ["get", "statut"], "cœur, hors aire d'adhésion"]); // les communes de ce statut
+
+      map.addLayer({
+        id: "coeur",
+        type: "line", // le contour seul
+        source: "portrait", "source-layer": "coeur", // la couche « coeur » du fichier
+        paint: { "line-color": "#00441b", "line-width": 1.5 },
+      }, ecritures);
+
+      map.addLayer({ // sans second argument : au sommet de la pile, au-dessus des écritures
+        id: "habitants",
+        type: "circle", // un cercle sur chaque point
+        source: "portrait", "source-layer": "symboles", // la couche « symboles » du fichier
+        paint: {
+          "circle-radius": ["get", "rayon"], // en pixels, calculé par portrait.py
+          "circle-color": "#d95f0e",
+          "circle-opacity": 0.6,
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1,
+        },
+      });
+
+      // la fiche de la commune au clic
+      map.on("click", "communes", (e) => { // e.features : ses entités sous le pointeur
+        const champs = e.features[0].properties;
+        const texte = "<b>" + champs.nom + "</b>"
+          + "<br>Situation : " + champs.statut
+          + "<br>Habitants (2022) : " + champs.population
+          + "<br>Surface : " + champs.surface_km2 + " km²"
+          + "<br>En cœur de parc : " + champs.coeur_km2 + " km², soit " + champs.part_coeur + " %"
+          + "<br>En aire d'adhésion : " + champs.part_aire + " %"
+          + "<br>Département : " + champs.departement + " ; code INSEE : " + champs.code_insee;
+        new maplibregl.Popup() // une fenêtre, avec sa croix de fermeture
+          .setLngLat(e.lngLat) // ancrée à l'endroit du clic
+          .setHTML(texte) // texte lu comme du HTML
+          .addTo(map);
+      });
+    });
+  </script>
+</body>
+</html>
